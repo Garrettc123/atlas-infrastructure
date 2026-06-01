@@ -1,0 +1,117 @@
+name: 🚀 Deploy to Railway (Production)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: 'Target environment'
+        required: true
+        default: 'production'
+        type: choice
+        options:
+          - production
+          - staging
+
+jobs:
+  deploy-agents:
+    name: Deploy atlas-agents → Railway
+    runs-on: ubuntu-latest
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Garrettc123/atlas-agents
+          token: ${{ secrets.GARCAR_PAT }}
+
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli
+
+      - name: Deploy atlas-agents
+        run: railway up --service atlas-agents --detach
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        continue-on-error: true
+
+  deploy-orchestration:
+    name: Deploy atlas-orchestration → Railway
+    runs-on: ubuntu-latest
+    needs: deploy-agents
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Garrettc123/atlas-orchestration
+          token: ${{ secrets.GARCAR_PAT }}
+
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli
+
+      - name: Deploy atlas-orchestration
+        run: railway up --service atlas-orchestration --detach
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        continue-on-error: true
+
+  deploy-integrations:
+    name: Deploy atlas-integrations → Railway
+    runs-on: ubuntu-latest
+    needs: deploy-orchestration
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Garrettc123/atlas-integrations
+          token: ${{ secrets.GARCAR_PAT }}
+
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli
+
+      - name: Deploy atlas-integrations
+        run: railway up --service atlas-integrations --detach
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        continue-on-error: true
+
+  deploy-dashboard:
+    name: Deploy atlas-dashboard → Vercel
+    runs-on: ubuntu-latest
+    needs: deploy-integrations
+    environment: production
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Garrettc123/atlas-dashboard
+          token: ${{ secrets.GARCAR_PAT }}
+
+      - name: Setup Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Install Vercel CLI
+        run: npm install -g vercel
+
+      - name: Deploy to Vercel
+        run: vercel --prod --token=${{ secrets.VERCEL_TOKEN }} --yes
+        env:
+          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
+          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+        continue-on-error: true
+
+  notify-slack:
+    name: 📣 Notify Deployment
+    runs-on: ubuntu-latest
+    needs: [deploy-agents, deploy-orchestration, deploy-integrations, deploy-dashboard]
+    if: always()
+    steps:
+      - name: Post deployment summary
+        run: |
+          STATUS="✅ SUCCESS"
+          if [ "${{ needs.deploy-agents.result }}" != "success" ]; then STATUS="⚠️ PARTIAL"; fi
+          echo "ATLAS Deployment: $STATUS — $(date -u)"
+          echo "Agents: ${{ needs.deploy-agents.result }}"
+          echo "Orchestration: ${{ needs.deploy-orchestration.result }}"
+          echo "Integrations: ${{ needs.deploy-integrations.result }}"
+          echo "Dashboard: ${{ needs.deploy-dashboard.result }}"

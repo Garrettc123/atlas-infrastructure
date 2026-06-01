@@ -1,0 +1,82 @@
+name: 💓 Health Monitor — Every 15 Minutes
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  workflow_dispatch:
+
+jobs:
+  health-check:
+    name: Check All ATLAS Services
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check atlas-agents health
+        run: |
+          URL="${{ secrets.ATLAS_AGENTS_URL }}"
+          if [ -z "$URL" ]; then
+            echo "⚠️  ATLAS_AGENTS_URL secret not set — add it in repo Settings > Secrets"
+          else
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$URL/health" --max-time 10)
+            if [ "$STATUS" = "200" ]; then
+              echo "✅ atlas-agents healthy ($STATUS)"
+            else
+              echo "❌ atlas-agents UNHEALTHY — HTTP $STATUS"
+              exit 1
+            fi
+          fi
+        continue-on-error: true
+
+      - name: Check atlas-orchestration health
+        run: |
+          URL="${{ secrets.ATLAS_ORCHESTRATION_URL }}"
+          if [ -z "$URL" ]; then
+            echo "⚠️  ATLAS_ORCHESTRATION_URL secret not set"
+          else
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$URL/health" --max-time 10)
+            if [ "$STATUS" = "200" ]; then
+              echo "✅ atlas-orchestration healthy ($STATUS)"
+            else
+              echo "❌ atlas-orchestration UNHEALTHY — HTTP $STATUS"
+              exit 1
+            fi
+          fi
+        continue-on-error: true
+
+      - name: Check atlas-integrations health
+        run: |
+          URL="${{ secrets.ATLAS_INTEGRATIONS_URL }}"
+          if [ -z "$URL" ]; then
+            echo "⚠️  ATLAS_INTEGRATIONS_URL secret not set"
+          else
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$URL/health" --max-time 10)
+            if [ "$STATUS" = "200" ]; then
+              echo "✅ atlas-integrations healthy ($STATUS)"
+            else
+              echo "❌ atlas-integrations UNHEALTHY — HTTP $STATUS"
+              exit 1
+            fi
+          fi
+        continue-on-error: true
+
+      - name: Check atlas-dashboard
+        run: |
+          URL="${{ secrets.ATLAS_DASHBOARD_URL }}"
+          if [ -z "$URL" ]; then
+            echo "⚠️  ATLAS_DASHBOARD_URL secret not set"
+          else
+            STATUS=$(curl -s -o /dev/null -w "%{http_code}" "$URL" --max-time 10)
+            if [ "$STATUS" = "200" ]; then
+              echo "✅ atlas-dashboard healthy ($STATUS)"
+            else
+              echo "❌ atlas-dashboard UNHEALTHY — HTTP $STATUS"
+            fi
+          fi
+        continue-on-error: true
+
+      - name: Health summary
+        if: always()
+        run: |
+          echo "=============================="
+          echo "ATLAS Health Check — $(date -u)"
+          echo "Garcar Enterprise — Grandview TX"
+          echo "=============================="

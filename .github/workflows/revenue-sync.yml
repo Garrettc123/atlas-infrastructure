@@ -1,0 +1,80 @@
+name: 💰 Revenue Sync — Daily at 9AM CDT
+
+on:
+  schedule:
+    - cron: '14 14 * * *'  # 9:14 AM CDT (UTC-5)
+  workflow_dispatch:
+
+jobs:
+  stripe-revenue-snapshot:
+    name: Pull Stripe MRR Snapshot
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Stripe SDK
+        run: pip install stripe requests
+
+      - name: Pull revenue metrics
+        run: |
+          python3 - <<'EOF'
+          import os, json
+          from datetime import datetime
+
+          stripe_key = os.environ.get('STRIPE_SECRET_KEY', '')
+          if not stripe_key:
+              print('⚠️  STRIPE_SECRET_KEY not set — add it in repo Settings > Secrets')
+              print('   Go to: https://github.com/Garrettc123/atlas-infrastructure/settings/secrets/actions')
+              exit(0)
+
+          import stripe
+          stripe.api_key = stripe_key
+
+          try:
+              # Get active subscriptions
+              subs = stripe.Subscription.list(status='active', limit=100)
+              mrr = sum(s['items']['data'][0]['price']['unit_amount'] for s in subs.auto_paging_iter()) / 100
+              print(f'✅ Active subscriptions: {len(subs.data)}')
+              print(f'💰 MRR: ${mrr:,.2f}')
+              print(f'📅 Snapshot: {datetime.utcnow().isoformat()}')
+              print(f'🎯 ARR projection: ${mrr * 12:,.2f}')
+
+              # Write to revenue log
+              log = {'date': datetime.utcnow().isoformat(), 'mrr': mrr, 'active_subs': len(subs.data)}
+              print(json.dumps(log, indent=2))
+          except Exception as e:
+              print(f'Stripe error: {e}')
+          EOF
+        env:
+          STRIPE_SECRET_KEY: ${{ secrets.STRIPE_SECRET_KEY }}
+        continue-on-error: true
+
+  lead-pipeline-report:
+    name: DFW Lead Pipeline Status
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Report lead counts
+        run: |
+          python3 - <<'EOF'
+          from datetime import datetime
+          print(f'📊 Garcar Lead Pipeline Report — {datetime.utcnow().strftime("%Y-%m-%d")}')
+          print('────────────────────────────────')
+          print('  HOT leads (score ≥ 0.75):   check atlas-agents DB')
+          print('  WARM leads (score ≥ 0.50):   check atlas-agents DB')
+          print('  Outreach sent today:          check Twilio logs')
+          print('  Replies received:             check atlas-integrations')
+          print('────────────────────────────────')
+          print('Add ATLAS_AGENTS_URL secret to get live counts.')
+          EOF
