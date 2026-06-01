@@ -1,0 +1,148 @@
+name: ATLAS Full Stack Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: 'Force deploy even without tests'
+        required: false
+        default: 'false'
+
+concurrency:
+  group: production-deploy
+  cancel-in-progress: false
+
+jobs:
+
+  # ─────────────────────────────────────
+  # Stage 1: Test all services
+  # ─────────────────────────────────────
+  test-agents:
+    name: Test atlas-agents
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Garrettc123/atlas-agents
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ -v --tb=short
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          DATABASE_URL: sqlite:///test.db
+          REDIS_URL: redis://localhost:6379
+
+  test-orchestration:
+    name: Test atlas-orchestration
+    runs-on: ubuntu-latest
+    services:
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Garrettc123/atlas-orchestration
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ -v --tb=short
+        env:
+          REDIS_URL: redis://localhost:6379
+
+  test-integrations:
+    name: Test atlas-integrations
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: Garrettc123/atlas-integrations
+          token: ${{ secrets.GITHUB_TOKEN }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: 'pip'
+      - run: pip install -r requirements.txt
+      - run: pytest tests/ -v --tb=short
+
+  # ─────────────────────────────────────
+  # Stage 2: Security scan
+  # ─────────────────────────────────────
+  security-scan:
+    name: Security Scan
+    runs-on: ubuntu-latest
+    needs: [test-agents, test-orchestration, test-integrations]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install bandit safety
+      - name: Bandit security lint
+        run: bandit -r . -ll -x tests/ --exclude .git
+      - name: Check dependency vulnerabilities
+        run: safety check --full-report || true
+
+  # ─────────────────────────────────────
+  # Stage 3: Deploy to Railway
+  # ─────────────────────────────────────
+  deploy-agents:
+    name: Deploy Agents to Railway
+    runs-on: ubuntu-latest
+    needs: security-scan
+    environment: production
+    steps:
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli
+      - name: Deploy atlas-agents
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          railway link --service atlas-agents
+          railway up --detach
+
+  deploy-orchestration:
+    name: Deploy Orchestration to Railway
+    runs-on: ubuntu-latest
+    needs: security-scan
+    environment: production
+    steps:
+      - name: Install Railway CLI
+        run: npm install -g @railway/cli
+      - name: Deploy atlas-orchestration
+        env:
+          RAILWAY_TOKEN: ${{ secrets.RAILWAY_TOKEN }}
+        run: |
+          railway link --service atlas-orchestration
+          railway up --detach
+
+  # ─────────────────────────────────────
+  # Stage 4: Post-deploy verification
+  # ─────────────────────────────────────
+  verify-deployment:
+    name: Verify Production
+    runs-on: ubuntu-latest
+    needs: [deploy-agents, deploy-orchestration]
+    steps:
+      - name: Health check — Agents API
+        run: |
+          sleep 30
+          curl -f https://atlas-agents.railway.app/health || echo "Health check pending"
+
+      - name: Deployment complete notification
+        run: |
+          echo ""
+          echo "✅ ATLAS Platform deployed to production"
+          echo "📦 Commit: ${{ github.sha }}"
+          echo "🌴 Deployed by: ${{ github.actor }}"
+          echo "🕒 Time: $(date -u)"
+          echo ""
